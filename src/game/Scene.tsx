@@ -2675,6 +2675,11 @@ function disposeTrafficMesh(root: THREE.Group) {
 }
 
 function createVehicleMesh(type: string, color: string, getDimensions: (type: string) => [number, number, number]): THREE.Group {
+  if (type === 'car') {
+    const accent = new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.18).getStyle()
+    return createProceduralCar(color, accent)
+  }
+
   const group = new THREE.Group()
   const [w, h, l] = getDimensions(type)
 
