@@ -4915,7 +4915,6 @@ function GraphicsPostProcessing() {
         height: Math.max(1, size.height),
         selects: null,
         isBouncing: false,
-        output: SSRPass.OUTPUT.Default,
         thickness: 0.018,
         ior: 1.35,
         maxDistance: 85,
