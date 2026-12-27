@@ -4915,6 +4915,7 @@ function GraphicsPostProcessing() {
         height: Math.max(1, size.height),
         selects: null,
         isBouncing: false,
+        groundReflector: null,
       })
       composer.addPass(reflections)
 
