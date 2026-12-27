@@ -5281,6 +5281,68 @@ function DistantDepthLayers() {
   )
 }
 
+function ProceduralVehicleEnvironment() {
+  const { gl, scene } = useThree()
+  const environment = useMemo(() => {
+    const generator = new THREE.PMREMGenerator(gl)
+    generator.compileEquirectangularShader()
+
+    const canvas = document.createElement('canvas')
+    canvas.width = 1024
+    canvas.height = 512
+    const context = canvas.getContext('2d')
+    if (!context) {
+      generator.dispose()
+      throw new Error('Unable to create vehicle reflection environment')
+    }
+
+    const sky = context.createLinearGradient(0, 0, 0, 512)
+    sky.addColorStop(0, '#152c48')
+    sky.addColorStop(0.30, '#5b91b7')
+    sky.addColorStop(0.53, '#d4c6ad')
+    sky.addColorStop(0.62, '#e7d7bf')
+    sky.addColorStop(1, '#34443b')
+    context.fillStyle = sky
+    context.fillRect(0, 0, 1024, 512)
+
+    const sun = context.createRadialGradient(720, 220, 4, 720, 220, 125)
+    sun.addColorStop(0, 'rgba(255,245,220,1)')
+    sun.addColorStop(0.12, 'rgba(255,220,174,0.68)')
+    sun.addColorStop(1, 'rgba(255,220,174,0)')
+    context.fillStyle = sun
+    context.fillRect(560, 60, 320, 320)
+
+    // Broad studio-like horizon bands provide readable reflections on curved
+    // paintwork without loading external HDR assets.
+    context.fillStyle = 'rgba(238,244,246,0.32)'
+    context.fillRect(0, 258, 1024, 18)
+    context.fillStyle = 'rgba(20,35,47,0.24)'
+    context.fillRect(0, 298, 1024, 28)
+    context.fillStyle = 'rgba(244,235,216,0.18)'
+    context.fillRect(0, 338, 1024, 14)
+
+    const texture = new THREE.CanvasTexture(canvas)
+    texture.mapping = THREE.EquirectangularReflectionMapping
+    texture.colorSpace = THREE.SRGBColorSpace
+    texture.needsUpdate = true
+    const target = generator.fromEquirectangular(texture)
+    texture.dispose()
+    generator.dispose()
+    return target
+  }, [gl])
+
+  useEffect(() => {
+    const previousEnvironment = scene.environment
+    scene.environment = environment.texture
+    return () => {
+      scene.environment = previousEnvironment
+      environment.dispose()
+    }
+  }, [environment, scene])
+
+  return null
+}
+
 function Environment() {
   const roadsideBuildings = useMemo(
     () => [
@@ -5576,6 +5638,7 @@ export function GameScene() {
       shadows={{ type: THREE.PCFSoftShadowMap }}
     >
       <Environment />
+      <ProceduralVehicleEnvironment />
       <Highway />
       {gameState !== 'menu' && <Motorcycle bike={selectedBike} car={selectedCar} />}
       <TrafficSystem />
