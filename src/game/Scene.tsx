@@ -1035,7 +1035,7 @@ function createProceduralCar(color: string, accentColor: string) {
   bodyShape.quadraticCurveTo(1.52, 0.39, 1.60, 0.30)
   bodyShape.lineTo(1.52, 0.23)
   bodyShape.lineTo(-1.45, 0.23)
-  bodyShape.close()
+  bodyShape.closePath()
   const bodyGeometry = new THREE.ExtrudeGeometry(bodyShape, {
     depth: 1.18,
     bevelEnabled: true,
@@ -1060,7 +1060,7 @@ function createProceduralCar(color: string, accentColor: string) {
   cabinShape.lineTo(0.27, 0.94)
   cabinShape.quadraticCurveTo(0.52, 0.92, 0.67, 0.72)
   cabinShape.lineTo(0.82, 0.52)
-  cabinShape.close()
+  cabinShape.closePath()
   const cabinGeometry = new THREE.ExtrudeGeometry(cabinShape, {
     depth: 0.82,
     bevelEnabled: true,
@@ -1082,7 +1082,7 @@ function createProceduralCar(color: string, accentColor: string) {
   glassShape.lineTo(0.24, 0.88)
   glassShape.quadraticCurveTo(0.43, 0.86, 0.57, 0.70)
   glassShape.lineTo(0.69, 0.57)
-  glassShape.close()
+  glassShape.closePath()
   const glassGeometry = new THREE.ExtrudeGeometry(glassShape, {
     depth: 0.012,
     bevelEnabled: false,
