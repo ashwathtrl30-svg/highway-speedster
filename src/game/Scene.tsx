@@ -2004,51 +2004,62 @@ function TrafficRenderer({ vehiclesRef, getDimensions }: {
 }) {
   const groupRef = useRef<THREE.Group>(null)
   const meshCacheRef = useRef<Map<number, THREE.Group>>(new Map())
+  const { camera } = useThree()
+  const frustumRef = useRef(new THREE.Frustum())
+  const projectionRef = useRef(new THREE.Matrix4())
+  const boundsRef = useRef(new THREE.Sphere())
+  const centerRef = useRef(new THREE.Vector3())
+
+  useEffect(() => {
+    return () => {
+      meshCacheRef.current.forEach(disposeTrafficMesh)
+      meshCacheRef.current.clear()
+    }
+  }, [])
 
   safeUseFrame(() => {
     if (!groupRef.current) return
     const vehicles = vehiclesRef.current
-    const state = getState()
 
-    // Traffic uses the same fixed car-reference envelope in every run.
-    // This keeps vans/cars/buses visually consistent when the player is on a bike.
-    // The player's bike geometry and scale are untouched.
+    // Build the camera frustum once per frame, then test inexpensive bounding
+    // spheres instead of traversing every mesh in every vehicle.
+    camera.updateMatrixWorld()
+    projectionRef.current.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    frustumRef.current.setFromProjectionMatrix(projectionRef.current)
+
     const trafficReferenceLength = 4.2
-
     const existingIds = new Set<number>()
 
     vehicles.forEach((v) => {
       existingIds.add(v.id)
+      const dimensions = getDimensions(v.type)
+      const trafficLength = Math.max(dimensions[2], 0.01)
+      const normalizedScale = trafficReferenceLength / trafficLength
 
       let mesh = meshCacheRef.current.get(v.id)
       if (!mesh) {
         mesh = createVehicleMesh(v.type, v.color, getDimensions)
-
-        // Visual-only normalization: traffic keeps the same relative sizing
-        // used when driving a car, never the shorter bike reference length.
-        const trafficLength = Math.max(getDimensions(v.type)[2], 0.01)
-        mesh.scale.setScalar(trafficReferenceLength / trafficLength)
-
+        mesh.scale.setScalar(normalizedScale)
         meshCacheRef.current.set(v.id, mesh)
         groupRef.current!.add(mesh)
-      }
-
-      const trafficLength = Math.max(getDimensions(v.type)[2], 0.01)
-      const normalizedScale = trafficReferenceLength / trafficLength
-      if (Math.abs(mesh.scale.x - normalizedScale) > 0.001) {
+      } else if (Math.abs(mesh.scale.x - normalizedScale) > 0.001) {
         mesh.scale.setScalar(normalizedScale)
       }
-      // Small visual lift keeps four-wheel traffic visibly planted on its wheels.
-      const trafficVisualLift = v.type === 'car'
-        ? 0.18
+
+      const trafficVisualLift = v.type === 'car' ? 0.18
         : (v.type === 'truck' || v.type === 'bus') ? 0.12 : 0
-      mesh.position.set(v.lane * LANE_WIDTH, trafficVisualLift, v.z)
+      const x = v.lane * LANE_WIDTH
+      mesh.position.set(x, trafficVisualLift, v.z)
+
+      const center = centerRef.current.set(x, dimensions[1] * normalizedScale * 0.45 + trafficVisualLift, v.z)
+      boundsRef.current.set(center, Math.hypot(...dimensions) * normalizedScale * 0.58)
+      mesh.visible = frustumRef.current.intersectsSphere(boundsRef.current)
     })
 
-    // Remove old meshes
     meshCacheRef.current.forEach((mesh, id) => {
       if (!existingIds.has(id)) {
         groupRef.current!.remove(mesh)
+        disposeTrafficMesh(mesh)
         meshCacheRef.current.delete(id)
       }
     })
@@ -2057,25 +2068,127 @@ function TrafficRenderer({ vehiclesRef, getDimensions }: {
   return <group ref={groupRef} />
 }
 
+function disposeTrafficMesh(root: THREE.Group) {
+  const geometries = new Set<THREE.BufferGeometry>()
+  const materials = new Set<THREE.Material>()
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh
+    if (mesh.geometry) geometries.add(mesh.geometry)
+    if (Array.isArray(mesh.material)) mesh.material.forEach((material) => materials.add(material))
+    else if (mesh.material) materials.add(mesh.material)
+  })
+  geometries.forEach((geometry) => geometry.dispose())
+  materials.forEach((material) => material.dispose())
+}
+
 function createVehicleMesh(type: string, color: string, getDimensions: (type: string) => [number, number, number]): THREE.Group {
   const group = new THREE.Group()
   const [w, h, l] = getDimensions(type)
 
-  // Body
-  const bodyGeo = new THREE.BoxGeometry(w, h * 0.55, l)
-  const bodyMat = new THREE.MeshStandardMaterial({ color, metalness: 0.4, roughness: 0.5 })
+  // Traffic cars use a sculpted, rounded PBR shell; other vehicle classes
+  // retain their existing silhouettes and gameplay dimensions.
+  const bodyGeo = type === 'car'
+    ? new RoundedBoxGeometry(w, h * 0.42, l * 0.94, Math.min(0.14, w * 0.1), 4)
+    : new THREE.BoxGeometry(w, h * 0.55, l)
+  const bodyMat = type === 'car'
+    ? new THREE.MeshPhysicalMaterial({
+        color,
+        metalness: 0.72,
+        roughness: 0.24,
+        clearcoat: 1,
+        clearcoatRoughness: 0.12,
+        envMapIntensity: 1.15,
+      })
+    : new THREE.MeshStandardMaterial({ color, metalness: 0.4, roughness: 0.5 })
   const body = new THREE.Mesh(bodyGeo, bodyMat)
   body.position.y = h * 0.35
+  body.castShadow = true
+  body.receiveShadow = true
   group.add(body)
 
   // Cabin/Roof
   if (type === 'car') {
-    const roofGeo = new THREE.BoxGeometry(w * 0.82, h * 0.38, l * 0.45)
-    const roofMat = new THREE.MeshStandardMaterial({ color: '#1a1a2e', metalness: 0.3, roughness: 0.4 })
-    const roof = new THREE.Mesh(roofGeo, roofMat)
-    roof.position.y = h * 0.65
-    roof.position.z = -l * 0.05
-    group.add(roof)
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: '#172733',
+      metalness: 0.42,
+      roughness: 0.13,
+      clearcoat: 1,
+      clearcoatRoughness: 0.08,
+      transparent: true,
+      opacity: 0.94,
+    })
+    const cabinGeo = new RoundedBoxGeometry(w * 0.76, h * 0.34, l * 0.46, 0.11, 4)
+    const cabin = new THREE.Mesh(cabinGeo, glassMat)
+    cabin.position.set(0, h * 0.68, -l * 0.055)
+    cabin.castShadow = true
+    group.add(cabin)
+
+    // Painted hood and rear deck give the silhouette a proper bonnet/cabin/
+    // boot profile rather than a single rectangular block.
+    const hood = new THREE.Mesh(
+      new RoundedBoxGeometry(w * 0.88, h * 0.12, l * 0.27, 0.07, 3),
+      bodyMat
+    )
+    hood.position.set(0, h * 0.54, -l * 0.335)
+    group.add(hood)
+    const rearDeck = new THREE.Mesh(
+      new RoundedBoxGeometry(w * 0.86, h * 0.11, l * 0.18, 0.06, 3),
+      bodyMat
+    )
+    rearDeck.position.set(0, h * 0.53, l * 0.36)
+    group.add(rearDeck)
+
+    const carbonMat = new THREE.MeshStandardMaterial({
+      color: '#171b20',
+      metalness: 0.32,
+      roughness: 0.42,
+    })
+    const carbonHood = new THREE.Mesh(
+      new RoundedBoxGeometry(w * 0.56, 0.018, l * 0.17, 0.025, 2),
+      carbonMat
+    )
+    carbonHood.position.set(0, h * 0.608, -l * 0.34)
+    group.add(carbonHood)
+
+    // Side glazing and front/rear screens are separate surfaces so the
+    // cabin reads as glass under the existing scene lighting.
+    const sideWindowGeo = new RoundedBoxGeometry(0.018, h * 0.19, l * 0.31, 0.025, 2)
+    ;[-1, 1].forEach((side) => {
+      const sideWindow = new THREE.Mesh(sideWindowGeo, glassMat)
+      sideWindow.position.set(side * w * 0.385, h * 0.69, -l * 0.045)
+      group.add(sideWindow)
+    })
+    const windshield = new THREE.Mesh(
+      new RoundedBoxGeometry(w * 0.61, h * 0.19, 0.025, 0.025, 2),
+      glassMat
+    )
+    windshield.position.set(0, h * 0.70, -l * 0.295)
+    windshield.rotation.x = -0.22
+    group.add(windshield)
+    const rearGlass = new THREE.Mesh(
+      new RoundedBoxGeometry(w * 0.59, h * 0.16, 0.022, 0.02, 2),
+      glassMat
+    )
+    rearGlass.position.set(0, h * 0.70, l * 0.19)
+    rearGlass.rotation.x = 0.24
+    group.add(rearGlass)
+
+    const trimMat = new THREE.MeshStandardMaterial({ color: '#11161b', metalness: 0.55, roughness: 0.36 })
+    const grille = new THREE.Mesh(new RoundedBoxGeometry(w * 0.30, h * 0.105, 0.025, 0.025, 2), trimMat)
+    grille.position.set(0, h * 0.29, -l * 0.482)
+    group.add(grille)
+    const bumper = new THREE.Mesh(new RoundedBoxGeometry(w * 0.92, h * 0.075, 0.09, 0.035, 2), trimMat)
+    bumper.position.set(0, h * 0.20, -l * 0.47)
+    group.add(bumper)
+    const sideSkirtGeo = new RoundedBoxGeometry(w * 0.045, h * 0.075, l * 0.55, 0.025, 2)
+    ;[-1, 1].forEach((side) => {
+      const skirt = new THREE.Mesh(sideSkirtGeo, carbonMat)
+      skirt.position.set(side * w * 0.47, h * 0.19, 0)
+      group.add(skirt)
+      const mirror = new THREE.Mesh(new RoundedBoxGeometry(0.12, 0.075, 0.16, 0.035, 2), bodyMat)
+      mirror.position.set(side * w * 0.49, h * 0.67, -l * 0.20)
+      group.add(mirror)
+    })
   } else if (type === 'auto') {
     // Auto-rickshaw style - open top with canopy
     const roofGeo = new THREE.BoxGeometry(w * 0.9, h * 0.15, l * 0.7)
