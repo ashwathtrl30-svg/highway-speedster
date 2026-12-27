@@ -4914,7 +4914,7 @@ function GraphicsPostProcessing() {
         width: Math.max(1, size.width),
         height: Math.max(1, size.height),
         selects: null,
-        bouncing: false,
+        isBouncing: false,
         output: SSRPass.OUTPUT.Default,
         thickness: 0.018,
         ior: 1.35,
