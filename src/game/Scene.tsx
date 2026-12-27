@@ -895,97 +895,651 @@ function ShieldBubble({ vehicleMode }: { vehicleMode: 'bike' | 'car' }) {
   )
 }
 
+function addVehicleRod(
+  parent: THREE.Group,
+  start: THREE.Vector3,
+  end: THREE.Vector3,
+  radius: number,
+  material: THREE.Material,
+  radialSegments = 8,
+) {
+  const direction = new THREE.Vector3().subVectors(end, start)
+  const length = direction.length()
+  const geometry = new THREE.CylinderGeometry(radius, radius, length, radialSegments, 1)
+  const rod = new THREE.Mesh(geometry, material)
+  rod.position.copy(start).add(end).multiplyScalar(0.5)
+  rod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize())
+  rod.castShadow = true
+  rod.receiveShadow = true
+  parent.add(rod)
+  return rod
+}
+
+function addVehicleTube(
+  parent: THREE.Group,
+  points: THREE.Vector3[],
+  radius: number,
+  material: THREE.Material,
+  tubularSegments = 24,
+) {
+  const curve = new THREE.CatmullRomCurve3(points)
+  const geometry = new THREE.TubeGeometry(curve, tubularSegments, radius, 8, false)
+  const tube = new THREE.Mesh(geometry, material)
+  tube.castShadow = true
+  tube.receiveShadow = true
+  parent.add(tube)
+  return tube
+}
+
+function createVehicleWheel(
+  radius: number,
+  tireWidth: number,
+  tireMaterial: THREE.Material,
+  rimMaterial: THREE.Material,
+  spokeMaterial: THREE.Material,
+  spokeCount = 8,
+) {
+  const wheel = new THREE.Group()
+  const tire = new THREE.Mesh(
+    new THREE.TorusGeometry(radius, tireWidth, 12, 32),
+    tireMaterial,
+  )
+  tire.rotation.y = Math.PI / 2
+  tire.castShadow = true
+  tire.receiveShadow = true
+  wheel.add(tire)
+
+  const rim = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.70, radius * 0.70, tireWidth * 0.72, 24),
+    rimMaterial,
+  )
+  rim.rotation.z = Math.PI / 2
+  rim.castShadow = true
+  wheel.add(rim)
+
+  const rimLip = new THREE.Mesh(
+    new THREE.TorusGeometry(radius * 0.70, 0.018, 8, 32),
+    spokeMaterial,
+  )
+  rimLip.rotation.y = Math.PI / 2
+  wheel.add(rimLip)
+
+  const hub = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.13, radius * 0.13, tireWidth * 1.12, 16),
+    spokeMaterial,
+  )
+  hub.rotation.z = Math.PI / 2
+  wheel.add(hub)
+
+  for (let i = 0; i < spokeCount; i++) {
+    const angle = (i / spokeCount) * Math.PI * 2
+    const inner = new THREE.Vector3(0, Math.cos(angle) * radius * 0.13, Math.sin(angle) * radius * 0.13)
+    const outer = new THREE.Vector3(0, Math.cos(angle + 0.18) * radius * 0.64, Math.sin(angle + 0.18) * radius * 0.64)
+    addVehicleRod(wheel, inner, outer, 0.009, spokeMaterial, 5)
+  }
+
+  return wheel
+}
+
+function createProceduralCar(color: string, accentColor: string) {
+  const root = new THREE.Group()
+  root.name = 'procedural-player-car'
+  const bodyGroup = new THREE.Group()
+  bodyGroup.name = 'car-sprung-chassis'
+  root.add(bodyGroup)
+
+  const paint = new THREE.MeshPhysicalMaterial({
+    color,
+    metalness: 0.76,
+    roughness: 0.2,
+    clearcoat: 1,
+    clearcoatRoughness: 0.075,
+    envMapIntensity: 1.45,
+  })
+  const accent = new THREE.MeshPhysicalMaterial({
+    color: accentColor,
+    metalness: 0.62,
+    roughness: 0.24,
+    clearcoat: 1,
+    clearcoatRoughness: 0.1,
+    envMapIntensity: 1.25,
+  })
+  const glass = new THREE.MeshPhysicalMaterial({
+    color: '#142b3a',
+    metalness: 0.24,
+    roughness: 0.08,
+    clearcoat: 1,
+    clearcoatRoughness: 0.025,
+    transmission: 0.18,
+    transparent: true,
+    opacity: 0.94,
+    thickness: 0.12,
+    envMapIntensity: 1.8,
+  })
+  const rubber = new THREE.MeshPhysicalMaterial({ color: '#101214', roughness: 0.92, metalness: 0.01 })
+  const alloy = new THREE.MeshPhysicalMaterial({ color: '#aeb8c0', metalness: 0.94, roughness: 0.19, clearcoat: 0.7 })
+  const darkMetal = new THREE.MeshStandardMaterial({ color: '#151a1e', metalness: 0.72, roughness: 0.38 })
+  const chrome = new THREE.MeshPhysicalMaterial({ color: '#d6e0e6', metalness: 1, roughness: 0.12 })
+  const led = new THREE.MeshBasicMaterial({ color: '#eaf8ff' })
+  const tailLed = new THREE.MeshBasicMaterial({ color: '#ff243c' })
+
+  // A side-profile extrusion gives the car a sloped bonnet, rising beltline
+  // and tapering rear deck instead of a single rounded cuboid.
+  const bodyShape = new THREE.Shape()
+  bodyShape.moveTo(-1.58, 0.32)
+  bodyShape.lineTo(-1.58, 0.43)
+  bodyShape.quadraticCurveTo(-1.52, 0.52, -1.30, 0.54)
+  bodyShape.lineTo(-0.66, 0.57)
+  bodyShape.quadraticCurveTo(-0.36, 0.58, -0.08, 0.52)
+  bodyShape.lineTo(0.98, 0.43)
+  bodyShape.quadraticCurveTo(1.52, 0.39, 1.60, 0.30)
+  bodyShape.lineTo(1.52, 0.23)
+  bodyShape.lineTo(-1.45, 0.23)
+  bodyShape.close()
+  const bodyGeometry = new THREE.ExtrudeGeometry(bodyShape, {
+    depth: 1.18,
+    bevelEnabled: true,
+    bevelSegments: 4,
+    steps: 1,
+    bevelSize: 0.055,
+    bevelThickness: 0.045,
+    curveSegments: 12,
+  })
+  bodyGeometry.translate(0, 0, -0.59)
+  bodyGeometry.rotateY(Math.PI / 2)
+  const body = new THREE.Mesh(bodyGeometry, paint)
+  body.castShadow = true
+  body.receiveShadow = true
+  bodyGroup.add(body)
+
+  // Separate sculpted greenhouse and inset reflective glazing.
+  const cabinShape = new THREE.Shape()
+  cabinShape.moveTo(-0.96, 0.52)
+  cabinShape.lineTo(-0.82, 0.83)
+  cabinShape.quadraticCurveTo(-0.75, 0.93, -0.57, 0.94)
+  cabinShape.lineTo(0.27, 0.94)
+  cabinShape.quadraticCurveTo(0.52, 0.92, 0.67, 0.72)
+  cabinShape.lineTo(0.82, 0.52)
+  cabinShape.close()
+  const cabinGeometry = new THREE.ExtrudeGeometry(cabinShape, {
+    depth: 0.82,
+    bevelEnabled: true,
+    bevelSegments: 4,
+    bevelSize: 0.035,
+    bevelThickness: 0.035,
+    curveSegments: 14,
+  })
+  cabinGeometry.translate(0, 0, -0.41)
+  cabinGeometry.rotateY(Math.PI / 2)
+  const cabin = new THREE.Mesh(cabinGeometry, paint)
+  cabin.castShadow = true
+  bodyGroup.add(cabin)
+
+  const glassShape = new THREE.Shape()
+  glassShape.moveTo(-0.84, 0.57)
+  glassShape.lineTo(-0.73, 0.80)
+  glassShape.quadraticCurveTo(-0.68, 0.87, -0.54, 0.88)
+  glassShape.lineTo(0.24, 0.88)
+  glassShape.quadraticCurveTo(0.43, 0.86, 0.57, 0.70)
+  glassShape.lineTo(0.69, 0.57)
+  glassShape.close()
+  const glassGeometry = new THREE.ExtrudeGeometry(glassShape, {
+    depth: 0.012,
+    bevelEnabled: false,
+    curveSegments: 12,
+  })
+  glassGeometry.translate(0, 0, -0.006)
+  glassGeometry.rotateY(Math.PI / 2)
+  const glazing = new THREE.Mesh(glassGeometry, glass)
+  glazing.position.x = 0.418
+  bodyGroup.add(glazing)
+  const oppositeGlazing = new THREE.Mesh(glassGeometry.clone(), glass)
+  oppositeGlazing.position.x = -0.418
+  bodyGroup.add(oppositeGlazing)
+
+  // Front/rear glass are shaped, tinted panels rather than a painted roof.
+  const windshield = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), glass)
+  windshield.scale.set(0.47, 0.19, 0.035)
+  windshield.position.set(0, 0.77, -0.96)
+  windshield.rotation.x = -0.32
+  bodyGroup.add(windshield)
+  const rearScreen = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), glass)
+  rearScreen.scale.set(0.43, 0.16, 0.032)
+  rearScreen.position.set(0, 0.76, 0.79)
+  rearScreen.rotation.x = 0.34
+  bodyGroup.add(rearScreen)
+
+  // Hood creases, roof rails and aerodynamic side skirts.
+  for (const side of [-1, 1]) {
+    addVehicleTube(bodyGroup, [
+      new THREE.Vector3(side * 0.34, 0.59, -1.42),
+      new THREE.Vector3(side * 0.34, 0.61, -1.08),
+      new THREE.Vector3(side * 0.30, 0.61, -0.82),
+    ], 0.012, accent, 12)
+    addVehicleTube(bodyGroup, [
+      new THREE.Vector3(side * 0.57, 0.34, -0.85),
+      new THREE.Vector3(side * 0.60, 0.27, -0.30),
+      new THREE.Vector3(side * 0.59, 0.26, 0.72),
+    ], 0.035, darkMetal, 16)
+    const mirrorStem = addVehicleRod(
+      bodyGroup,
+      new THREE.Vector3(side * 0.43, 0.72, -0.62),
+      new THREE.Vector3(side * 0.68, 0.77, -0.68),
+      0.018,
+      chrome,
+    )
+    mirrorStem.name = 'car-mirror-stem'
+    const mirror = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 10), paint)
+    mirror.scale.set(1.35, 0.72, 0.8)
+    mirror.position.set(side * 0.70, 0.78, -0.69)
+    bodyGroup.add(mirror)
+  }
+
+  const grille = new THREE.Mesh(new RoundedBoxGeometry(0.48, 0.14, 0.035, 0.045, 4), darkMetal)
+  grille.position.set(0, 0.36, -1.60)
+  bodyGroup.add(grille)
+  for (let i = 0; i < 7; i++) {
+    const slat = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.008, 0.012), chrome)
+    slat.position.set(0, 0.315 + i * 0.016, -1.623)
+    bodyGroup.add(slat)
+  }
+  const frontSplitter = new THREE.Mesh(new RoundedBoxGeometry(1.12, 0.055, 0.16, 0.025, 3), darkMetal)
+  frontSplitter.position.set(0, 0.22, -1.48)
+  bodyGroup.add(frontSplitter)
+
+  for (const side of [-1, 1]) {
+    const headlight = new THREE.Mesh(new RoundedBoxGeometry(0.27, 0.07, 0.035, 0.03, 4), led)
+    headlight.position.set(side * 0.40, 0.49, -1.54)
+    bodyGroup.add(headlight)
+    const tail = new THREE.Mesh(new RoundedBoxGeometry(0.31, 0.055, 0.04, 0.025, 4), tailLed)
+    tail.position.set(side * 0.39, 0.46, 1.55)
+    bodyGroup.add(tail)
+    const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.14, 14), chrome)
+    exhaust.rotation.x = Math.PI / 2
+    exhaust.position.set(side * 0.34, 0.27, 1.55)
+    bodyGroup.add(exhaust)
+  }
+
+  const wheels: THREE.Group[] = []
+  const frontWheels: THREE.Group[] = []
+  for (const z of [-1.05, 1.02]) {
+    for (const side of [-1, 1]) {
+      const wheel = createVehicleWheel(0.285, 0.075, rubber, alloy, chrome, 10)
+      wheel.position.set(side * 0.57, 0.30, z)
+      wheel.userData.steers = z < 0
+      wheels.push(wheel)
+      if (z < 0) frontWheels.push(wheel)
+      bodyGroup.add(wheel)
+
+      const arch = new THREE.Mesh(
+        new THREE.TorusGeometry(0.34, 0.045, 8, 28, Math.PI),
+        paint,
+      )
+      arch.rotation.y = Math.PI / 2
+      arch.position.set(side * 0.57, 0.30, z)
+      bodyGroup.add(arch)
+    }
+  }
+
+  root.userData.wheels = wheels
+  root.userData.frontWheels = frontWheels
+  root.userData.chassis = bodyGroup
+  root.userData.vehicleKind = 'car'
+  return root
+}
+
+function createProceduralBike(color: string, accentColor: string) {
+  const root = new THREE.Group()
+  root.name = 'procedural-player-motorcycle'
+  const chassis = new THREE.Group()
+  chassis.name = 'bike-leaning-chassis'
+  root.add(chassis)
+
+  const paint = new THREE.MeshPhysicalMaterial({
+    color,
+    metalness: 0.78,
+    roughness: 0.19,
+    clearcoat: 1,
+    clearcoatRoughness: 0.065,
+    envMapIntensity: 1.55,
+  })
+  const accent = new THREE.MeshPhysicalMaterial({
+    color: accentColor,
+    metalness: 0.72,
+    roughness: 0.22,
+    clearcoat: 1,
+    clearcoatRoughness: 0.08,
+  })
+  const rubber = new THREE.MeshPhysicalMaterial({ color: '#101214', roughness: 0.91, metalness: 0.01 })
+  const chrome = new THREE.MeshPhysicalMaterial({ color: '#dce4e9', metalness: 1, roughness: 0.12 })
+  const darkMetal = new THREE.MeshStandardMaterial({ color: '#171b1f', metalness: 0.82, roughness: 0.34 })
+  const seatMat = new THREE.MeshPhysicalMaterial({ color: '#111315', roughness: 0.82, metalness: 0.02, clearcoat: 0.18 })
+  const glass = new THREE.MeshPhysicalMaterial({
+    color: '#142a36',
+    metalness: 0.22,
+    roughness: 0.08,
+    clearcoat: 1,
+    transmission: 0.16,
+    transparent: true,
+    opacity: 0.9,
+    thickness: 0.08,
+    envMapIntensity: 1.8,
+  })
+  const led = new THREE.MeshBasicMaterial({ color: '#f1fbff' })
+  const tailLed = new THREE.MeshBasicMaterial({ color: '#ff243c' })
+
+  // Rear swingarm and tubular trellis frame.
+  addVehicleTube(chassis, [
+    new THREE.Vector3(0, 0.40, 0.82),
+    new THREE.Vector3(0, 0.66, 0.38),
+    new THREE.Vector3(0, 0.72, -0.22),
+    new THREE.Vector3(0, 0.88, -0.62),
+  ], 0.035, chrome, 24)
+  for (const side of [-1, 1]) {
+    addVehicleTube(chassis, [
+      new THREE.Vector3(side * 0.14, 0.42, 0.82),
+      new THREE.Vector3(side * 0.18, 0.66, 0.28),
+      new THREE.Vector3(side * 0.16, 0.78, -0.22),
+      new THREE.Vector3(side * 0.12, 0.92, -0.62),
+    ], 0.027, accent, 20)
+    addVehicleTube(chassis, [
+      new THREE.Vector3(side * 0.15, 0.43, 0.80),
+      new THREE.Vector3(side * 0.20, 0.57, 0.18),
+      new THREE.Vector3(side * 0.15, 0.72, -0.35),
+    ], 0.025, darkMetal, 18)
+  }
+
+  const engine = new THREE.Mesh(new RoundedBoxGeometry(0.38, 0.36, 0.42, 0.09, 4), darkMetal)
+  engine.position.set(0, 0.60, 0.12)
+  chassis.add(engine)
+  const engineCover = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.075, 24), chrome)
+  engineCover.rotation.z = Math.PI / 2
+  engineCover.position.set(0.22, 0.60, 0.12)
+  chassis.add(engineCover)
+
+  // Sculpted fuel tank: lathed profile, oriented along the bike's longitudinal axis.
+  const tankProfile = [
+    new THREE.Vector2(0.02, -0.31),
+    new THREE.Vector2(0.13, -0.25),
+    new THREE.Vector2(0.22, -0.10),
+    new THREE.Vector2(0.24, 0.02),
+    new THREE.Vector2(0.20, 0.19),
+    new THREE.Vector2(0.11, 0.29),
+    new THREE.Vector2(0.015, 0.32),
+  ]
+  const tankGeometry = new THREE.LatheGeometry(tankProfile, 32)
+  tankGeometry.rotateX(Math.PI / 2)
+  const tank = new THREE.Mesh(tankGeometry, paint)
+  tank.position.set(0, 0.94, -0.12)
+  tank.castShadow = true
+  tank.receiveShadow = true
+  chassis.add(tank)
+
+  // Seat and tail cowl are separate soft forms.
+  const seat = new THREE.Mesh(new RoundedBoxGeometry(0.43, 0.12, 0.55, 0.055, 5), seatMat)
+  seat.position.set(0, 0.82, 0.42)
+  seat.rotation.x = -0.05
+  chassis.add(seat)
+  const tailCowl = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), accent)
+  tailCowl.scale.set(0.23, 0.15, 0.35)
+  tailCowl.position.set(0, 0.88, 0.78)
+  chassis.add(tailCowl)
+
+  // Front fairing and transparent windscreen.
+  const fairing = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 18), paint)
+  fairing.scale.set(0.34, 0.43, 0.28)
+  fairing.position.set(0, 0.98, -0.69)
+  fairing.rotation.x = -0.18
+  chassis.add(fairing)
+  const windscreen = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), glass)
+  windscreen.scale.set(0.235, 0.22, 0.08)
+  windscreen.position.set(0, 1.31, -0.78)
+  windscreen.rotation.x = -0.25
+  chassis.add(windscreen)
+  const headlamp = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12), led)
+  headlamp.scale.set(0.13, 0.07, 0.035)
+  headlamp.position.set(0, 0.91, -0.96)
+  chassis.add(headlamp)
+  const tailLamp = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.035, 0.035), tailLed)
+  tailLamp.position.set(0, 0.91, 1.02)
+  chassis.add(tailLamp)
+
+  // Dual angled chrome forks mounted to a steering yoke.
+  const steeringAssembly = new THREE.Group()
+  steeringAssembly.position.set(0, 0, -0.82)
+  chassis.add(steeringAssembly)
+  for (const side of [-1, 1]) {
+    addVehicleTube(steeringAssembly, [
+      new THREE.Vector3(side * 0.16, 0.93, 0.02),
+      new THREE.Vector3(side * 0.145, 0.66, 0.20),
+      new THREE.Vector3(side * 0.12, 0.34, 0.27),
+    ], 0.035, chrome, 16)
+    addVehicleTube(steeringAssembly, [
+      new THREE.Vector3(side * 0.16, 0.93, 0.02),
+      new THREE.Vector3(side * 0.15, 0.65, 0.20),
+    ], 0.052, darkMetal, 12)
+  }
+  addVehicleTube(steeringAssembly, [
+    new THREE.Vector3(-0.42, 1.00, 0.02),
+    new THREE.Vector3(-0.20, 1.02, -0.02),
+    new THREE.Vector3(0, 1.03, 0.01),
+    new THREE.Vector3(0.20, 1.02, -0.02),
+    new THREE.Vector3(0.42, 1.00, 0.02),
+  ], 0.025, chrome, 24)
+  for (const side of [-1, 1]) {
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.17, 12), seatMat)
+    grip.rotation.z = Math.PI / 2
+    grip.position.set(side * 0.39, 1.00, 0.02)
+    steeringAssembly.add(grip)
+    const mirrorStem = addVehicleRod(
+      steeringAssembly,
+      new THREE.Vector3(side * 0.28, 1.02, 0),
+      new THREE.Vector3(side * 0.36, 1.16, -0.04),
+      0.012,
+      chrome,
+    )
+    const mirror = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 8), darkMetal)
+    mirror.scale.set(1.2, 0.65, 0.4)
+    mirror.position.set(side * 0.36, 1.16, -0.04)
+    steeringAssembly.add(mirror)
+    void mirrorStem
+  }
+
+  // Dual under-seat exhausts use curved tube runs and polished end cans.
+  for (const side of [-1, 1]) {
+    addVehicleTube(chassis, [
+      new THREE.Vector3(side * 0.19, 0.53, 0.16),
+      new THREE.Vector3(side * 0.25, 0.48, 0.42),
+      new THREE.Vector3(side * 0.26, 0.54, 0.72),
+      new THREE.Vector3(side * 0.24, 0.62, 0.94),
+    ], 0.035, chrome, 20)
+    const muffler = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.075, 0.42, 16), chrome)
+    muffler.rotation.x = Math.PI / 2
+    muffler.position.set(side * 0.25, 0.60, 0.78)
+    chassis.add(muffler)
+    const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.035, 16), darkMetal)
+    tip.rotation.x = Math.PI / 2
+    tip.position.set(side * 0.25, 0.60, 1.0)
+    chassis.add(tip)
+  }
+
+  // Detailed front/rear wheels with thick tyres, alloy rims and radial spokes.
+  const rearWheel = createVehicleWheel(0.31, 0.078, rubber, chrome, chrome, 12)
+  rearWheel.position.set(0, 0.31, 0.84)
+  chassis.add(rearWheel)
+  const frontWheel = createVehicleWheel(0.31, 0.078, rubber, chrome, chrome, 12)
+  frontWheel.position.set(0, 0.31, 0)
+  steeringAssembly.add(frontWheel)
+
+  // Rear swingarm struts and chain/belt line.
+  for (const side of [-1, 1]) {
+    addVehicleRod(chassis,
+      new THREE.Vector3(side * 0.14, 0.42, 0.22),
+      new THREE.Vector3(side * 0.14, 0.34, 0.82),
+      0.035,
+      darkMetal,
+    )
+  }
+  addVehicleTube(chassis, [
+    new THREE.Vector3(0.205, 0.35, 0.22),
+    new THREE.Vector3(0.205, 0.31, 0.52),
+    new THREE.Vector3(0.205, 0.35, 0.82),
+  ], 0.012, chrome, 16)
+
+  // Seated rider: articulated limbs, tucked torso, racing suit and helmet.
+  const rider = new THREE.Group()
+  rider.name = 'leaning-rider'
+  rider.position.set(0, 1.08, 0.22)
+  chassis.add(rider)
+  const suit = new THREE.MeshPhysicalMaterial({ color: '#20252a', roughness: 0.56, metalness: 0.12, clearcoat: 0.32 })
+  const red = new THREE.MeshStandardMaterial({ color: '#d82f2b', roughness: 0.45 })
+  const white = new THREE.MeshStandardMaterial({ color: '#e8edf0', roughness: 0.42 })
+  const helmetMat = new THREE.MeshPhysicalMaterial({ color: '#202830', roughness: 0.2, metalness: 0.48, clearcoat: 1 })
+  const visorMat = new THREE.MeshPhysicalMaterial({ color: '#07131d', roughness: 0.08, metalness: 0.35, clearcoat: 1, transmission: 0.08 })
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.42, 5, 10), suit)
+  torso.position.set(0, 0.20, -0.25)
+  torso.rotation.x = -0.64
+  torso.rotation.z = Math.PI
+  rider.add(torso)
+  const chestPanel = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), red)
+  chestPanel.scale.set(0.145, 0.13, 0.20)
+  chestPanel.position.set(0, 0.27, -0.38)
+  rider.add(chestPanel)
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.205, 20, 16), helmetMat)
+  helmet.position.set(0, 0.58, -0.54)
+  rider.add(helmet)
+  const visor = new THREE.Mesh(new THREE.SphereGeometry(0.17, 16, 12), visorMat)
+  visor.scale.set(1, 0.62, 0.58)
+  visor.position.set(0, 0.59, -0.68)
+  rider.add(visor)
+  for (const side of [-1, 1]) {
+    addVehicleRod(rider, new THREE.Vector3(side * 0.13, 0.34, -0.34), new THREE.Vector3(side * 0.22, 0.20, -0.58), 0.055, suit)
+    addVehicleRod(rider, new THREE.Vector3(side * 0.22, 0.20, -0.58), new THREE.Vector3(side * 0.30, -0.02, -0.78), 0.045, red)
+    addVehicleRod(rider, new THREE.Vector3(side * 0.30, -0.02, -0.78), new THREE.Vector3(side * 0.36, -0.07, -0.84), 0.04, suit)
+    addVehicleRod(rider, new THREE.Vector3(side * 0.12, 0.05, -0.08), new THREE.Vector3(side * 0.27, -0.20, 0.18), 0.07, suit)
+    addVehicleRod(rider, new THREE.Vector3(side * 0.27, -0.20, 0.18), new THREE.Vector3(side * 0.20, -0.48, 0.36), 0.06, red)
+    addVehicleRod(rider, new THREE.Vector3(side * 0.20, -0.48, 0.36), new THREE.Vector3(side * 0.17, -0.52, 0.46), 0.055, darkMetal)
+  }
+  const shoulderStripe = new THREE.Mesh(new RoundedBoxGeometry(0.28, 0.045, 0.12, 0.02, 3), white)
+  shoulderStripe.position.set(0, 0.35, -0.36)
+  shoulderStripe.rotation.x = -0.5
+  rider.add(shoulderStripe)
+
+  root.userData.wheels = [rearWheel, frontWheel]
+  root.userData.frontWheels = [frontWheel]
+  root.userData.steeringAssembly = steeringAssembly
+  root.userData.rider = rider
+  root.userData.chassis = chassis
+  root.userData.vehicleKind = 'bike'
+  return root
+}
+
+function ProceduralVehicleModel({
+  bike,
+  car,
+  vehicleMode,
+}: {
+  bike: Bike
+  car: Car
+  vehicleMode: 'bike' | 'car'
+}) {
+  const { gl } = useThree()
+  const model = useMemo(
+    () => vehicleMode === 'car'
+      ? createProceduralCar(car.color, car.accentColor)
+      : createProceduralBike(bike.color, bike.accentColor),
+    [bike.id, bike.color, bike.accentColor, car.id, car.color, car.accentColor, vehicleMode],
+  )
+  const wheelSpinRef = useRef(0)
+  const previousSpeedRef = useRef(0)
+
+  useEffect(() => () => disposeTrafficMesh(model), [model])
+
+  safeUseFrame((_, delta) => {
+    const state = getState()
+    const dt = Math.min(delta, 0.05)
+    const wheels = model.userData.wheels as THREE.Group[] | undefined
+    const frontWheels = model.userData.frontWheels as THREE.Group[] | undefined
+    if (!wheels) return
+
+    wheelSpinRef.current += state.speed * dt * 0.32
+    wheels.forEach((wheel) => { wheel.rotation.x = wheelSpinRef.current })
+
+    const steering = THREE.MathUtils.clamp(
+      (state.targetLane * LANE_WIDTH - state.playerX) * 0.09,
+      -0.32,
+      0.32,
+    )
+    frontWheels?.forEach((wheel) => { wheel.rotation.y = steering })
+
+    if (vehicleMode === 'bike') {
+      const assembly = model.userData.steeringAssembly as THREE.Group | undefined
+      if (assembly) {
+        assembly.rotation.y = steering
+        const deceleration = Math.max(0, previousSpeedRef.current - state.speed)
+        assembly.position.y = -THREE.MathUtils.clamp(deceleration * 0.003, 0, 0.065)
+      }
+    }
+    previousSpeedRef.current = state.speed
+  })
+
+  return <primitive object={model} />
+}
+
 function Motorcycle({ bike, car }: { bike: Bike; car: Car }) {
   const meshRef = useRef<THREE.Group>(null)
   const visualRef = useRef<THREE.Group>(null)
   const currentXRef = useRef(0)
-  const tiltRef = useRef(0)
-  const bikeRef = useRef(bike)
-  const wheelSpinRef = useRef(0)
+  const previousXRef = useRef(0)
+  const previousSpeedRef = useRef(0)
+  const laneVelocityRef = useRef(0)
+  const leanRef = useRef(0)
+  const pitchRef = useRef(0)
   const shieldActive = useGameStore((s) => s.shieldActive)
   const vehicleMode = useGameStore((s) => s.vehicleMode)
 
-  useEffect(() => { bikeRef.current = bike }, [bike])
-
   safeUseFrame((_, delta) => {
     const state = getState()
-    if (state.gameState !== 'playing') return
+    const dt = Math.min(delta, 0.05)
+    if (state.gameState !== 'playing') {
+      previousSpeedRef.current = state.speed
+      return
+    }
 
-    const currentBike = bikeRef.current
     const targetX = state.targetLane * LANE_WIDTH
-    const lerpSpeed = 8 * currentBike.handling
-    currentXRef.current += (targetX - currentXRef.current) * lerpSpeed * delta
+    const lerpSpeed = 8 * bike.handling
+    const oldX = currentXRef.current
+    currentXRef.current += (targetX - currentXRef.current) * Math.min(1, lerpSpeed * dt)
+    const laneVelocity = dt > 0 ? (currentXRef.current - oldX) / dt : 0
+    laneVelocityRef.current = THREE.MathUtils.damp(laneVelocityRef.current, laneVelocity, 9, dt)
     actions.setPlayerX(currentXRef.current)
 
-    const tiltTarget = (targetX - currentXRef.current) * 0.12
-    tiltRef.current += (tiltTarget - tiltRef.current) * 5 * delta
-
-    wheelSpinRef.current += state.speed * delta * 0.3
+    const speedAcceleration = dt > 0 ? (state.speed - previousSpeedRef.current) / dt : 0
+    previousSpeedRef.current = state.speed
+    const isBike = vehicleMode === 'bike'
+    const targetLean = isBike
+      ? THREE.MathUtils.clamp(-laneVelocityRef.current * 0.026, -0.42, 0.42)
+      : THREE.MathUtils.clamp(-laneVelocityRef.current * 0.007, -0.12, 0.12)
+    const targetPitch = THREE.MathUtils.clamp(speedAcceleration * (isBike ? 0.0017 : 0.0011), -0.13, 0.10)
+    leanRef.current = THREE.MathUtils.damp(leanRef.current, targetLean, isBike ? 6.8 : 8.5, dt)
+    pitchRef.current = THREE.MathUtils.damp(pitchRef.current, targetPitch, 4.5, dt)
 
     if (meshRef.current) {
       meshRef.current.position.x = currentXRef.current
-      meshRef.current.rotation.z = tiltRef.current
-      meshRef.current.rotation.y = -tiltRef.current * 0.3
-      meshRef.current.position.y = 0
-
+      meshRef.current.rotation.set(0, 0, 0)
       if (visualRef.current) {
-        const speedNorm = THREE.MathUtils.clamp(state.speed / 100, 0, 1)
-        visualRef.current.rotation.z = tiltRef.current * 0.14
-        visualRef.current.rotation.y = -tiltRef.current * 0.05
-        visualRef.current.position.y = 0
-        visualRef.current.scale.y = 1 - speedNorm * 0.018
-
-        visualRef.current.traverse((object) => {
-          if (object instanceof THREE.Mesh && object.name === 'player-wheel') {
-            object.rotation.x = wheelSpinRef.current
-          }
-        })
+        visualRef.current.rotation.z = leanRef.current
+        visualRef.current.rotation.x = pitchRef.current
+        visualRef.current.position.y = Math.sin(state.speed * 0.018) * (isBike ? 0.008 : 0.004)
       }
     }
+    previousXRef.current = currentXRef.current
   })
-
-  const renderBikeModel = () => {
-    switch (bike.id) {
-      case 'blitz': return <BlitzBike bike={bike} />
-      case 'apex': return <ApexBike bike={bike} />
-      case 'chronos': return <ChronosBike bike={bike} />
-      case 'stratos': return <StratosBike bike={bike} />
-      case 'zenith': return <ZenithBike bike={bike} />
-      default: return <BlitzBike bike={bike} />
-    }
-  }
-
-  const renderCarModel = () => {
-    switch (car.id) {
-      case 'kanto-zip': return <KantoZipCar car={car} />
-      case 'saber-swift': return <SaberSwiftCar car={car} />
-      case 'goliath-titan': return <GoliathTitanCar car={car} />
-      case 'kaiser-monarch': return <KaiserMonarchCar car={car} />
-      case 'scuderia-fury': return <ScuderiaFuryCar car={car} />
-      default: return <KantoZipCar car={car} />
-    }
-  }
-
-  useEffect(() => {
-    const root = meshRef.current
-    if (!root) return
-    root.traverse((object) => {
-      if (object instanceof THREE.Mesh) {
-        object.castShadow = true
-        object.receiveShadow = true
-      }
-    })
-  }, [bike.id, car.id, vehicleMode])
 
   return (
     <group ref={meshRef} position={[0, 0, PLAYER_Z]}>
       <group ref={visualRef}>
-        {vehicleMode === 'car' ? renderCarModel() : renderBikeModel()}
-        <VehicleLightingAccents
-          vehicleMode={vehicleMode}
-          hideHighlightRails={vehicleMode === 'bike' && (bike.id === 'stratos' || bike.id === 'zenith')}
-          hideHeadlights={vehicleMode === 'bike' && (bike.id === 'stratos' || bike.id === 'zenith')}
-        />
+        <ProceduralVehicleModel bike={bike} car={car} vehicleMode={vehicleMode} />
         {shieldActive && <ShieldBubble vehicleMode={vehicleMode} />}
       </group>
     </group>
