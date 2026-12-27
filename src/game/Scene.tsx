@@ -110,9 +110,16 @@ function createRoadTextures(anisotropy: number) {
   const bumpCtx = bumpCanvas.getContext('2d')
   if (!bumpCtx) throw new Error('Unable to create road bump texture')
 
+  const normalCanvas = document.createElement('canvas')
+  normalCanvas.width = width
+  normalCanvas.height = height
+  const normalCtx = normalCanvas.getContext('2d')
+  if (!normalCtx) throw new Error('Unable to create road normal texture')
+
   const colorData = colorCtx.createImageData(width, height)
   const roughData = roughCtx.createImageData(width, height)
   const bumpData = bumpCtx.createImageData(width, height)
+  const normalData = normalCtx.createImageData(width, height)
 
   const hash = (n: number) => {
     const value = Math.sin(n * 127.1 + 311.7) * 43758.5453
@@ -191,6 +198,25 @@ function createRoadTextures(anisotropy: number) {
   roughCtx.putImageData(roughData, 0, 0)
   bumpCtx.putImageData(bumpData, 0, 0)
 
+  // Derive a tangent-space normal map from the same seamless height field.
+  // Wrapped neighbor sampling keeps the normal map tileable at segment seams.
+  for (let y = 0; y < height; y++) {
+    const up = ((y - 1 + height) % height) * width
+    const down = ((y + 1) % height) * width
+    for (let x = 0; x < width; x++) {
+      const left = (x - 1 + width) % width
+      const right = (x + 1) % width
+      const dx = bumpData.data[(y * width + left) * 4] - bumpData.data[(y * width + right) * 4]
+      const dy = bumpData.data[up * 4 + x * 4] - bumpData.data[down * 4 + x * 4]
+      const index = (y * width + x) * 4
+      normalData.data[index] = Math.max(0, Math.min(255, 128 + dx * 2.8))
+      normalData.data[index + 1] = Math.max(0, Math.min(255, 128 + dy * 2.8))
+      normalData.data[index + 2] = 255
+      normalData.data[index + 3] = 255
+    }
+  }
+  normalCtx.putImageData(normalData, 0, 0)
+
   // Sparse, deliberately faint cracks positioned away from tile boundaries.
   colorCtx.save()
   colorCtx.strokeStyle = 'rgba(180, 184, 188, 0.085)'
@@ -221,12 +247,14 @@ function createRoadTextures(anisotropy: number) {
   const colorMap = new THREE.CanvasTexture(colorCanvas)
   const roughnessMap = new THREE.CanvasTexture(roughCanvas)
   const bumpMap = new THREE.CanvasTexture(bumpCanvas)
+  const normalMap = new THREE.CanvasTexture(normalCanvas)
 
   configure(colorMap, true)
   configure(roughnessMap)
   configure(bumpMap)
+  configure(normalMap)
 
-  return { colorMap, roughnessMap, bumpMap }
+  return { colorMap, roughnessMap, bumpMap, normalMap }
 }
 
 function Highway() {
@@ -245,6 +273,7 @@ function Highway() {
       roadTextures.colorMap.dispose()
       roadTextures.roughnessMap.dispose()
       roadTextures.bumpMap.dispose()
+      roadTextures.normalMap.dispose()
     }
   }, [roadTextures])
 
@@ -261,6 +290,7 @@ function Highway() {
       roadTextures.colorMap.offset.y = textureScrollRef.current
       roadTextures.roughnessMap.offset.y = textureScrollRef.current * 0.94
       roadTextures.bumpMap.offset.y = textureScrollRef.current * 0.96
+      roadTextures.normalMap.offset.y = textureScrollRef.current * 0.96
     }
 
     if (segmentsRef.current) {
@@ -295,7 +325,9 @@ function Highway() {
                   map={roadTextures.colorMap}
                   roughnessMap={roadTextures.roughnessMap}
                   bumpMap={roadTextures.bumpMap}
-                  bumpScale={0.035}
+                  bumpScale={0.022}
+                  normalMap={roadTextures.normalMap}
+                  normalScale={new THREE.Vector2(0.38, 0.38)}
                   color={roadTint}
                   metalness={0.09}
                   roughness={0.76}
@@ -580,8 +612,8 @@ function LightingRig() {
         color="#ffc28d"
         intensity={2.15}
         castShadow
-        shadow-mapSize-width={512}
-        shadow-mapSize-height={512}
+        shadow-mapSize-width={MOBILE_RENDER_PROFILE ? 512 : 1024}
+        shadow-mapSize-height={MOBILE_RENDER_PROFILE ? 512 : 1024}
         shadow-bias={-0.00015}
         shadow-normalBias={0.025}
         shadow-camera-near={1}
@@ -4499,18 +4531,44 @@ function getAtmosphereCloudTexture() {
   if (atmosphereCloudTexture) return atmosphereCloudTexture
 
   const canvas = document.createElement('canvas')
-  canvas.width = 256
-  canvas.height = 96
+  canvas.width = 512
+  canvas.height = 192
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('Unable to create atmosphere cloud texture')
 
   ctx.clearRect(0, 0, canvas.width, canvas.height)
-  const glow = ctx.createRadialGradient(128, 48, 8, 128, 48, 122)
-  glow.addColorStop(0, 'rgba(255,255,255,0.78)')
-  glow.addColorStop(0.42, 'rgba(255,255,255,0.34)')
-  glow.addColorStop(1, 'rgba(255,255,255,0)')
-  ctx.fillStyle = glow
+  // Broad soft body first, then overlapping cloud lobes create a layered,
+  // volumetric-style silhouette without the cost of true volumetric raymarching.
+  const base = ctx.createLinearGradient(0, 28, 0, 164)
+  base.addColorStop(0, 'rgba(255,255,255,0)')
+  base.addColorStop(0.28, 'rgba(245,249,252,0.24)')
+  base.addColorStop(0.55, 'rgba(255,255,255,0.52)')
+  base.addColorStop(0.78, 'rgba(229,238,246,0.22)')
+  base.addColorStop(1, 'rgba(255,255,255,0)')
+  ctx.fillStyle = base
   ctx.fillRect(0, 0, canvas.width, canvas.height)
+
+  const cloudSeed = (n: number) => {
+    const value = Math.sin(n * 127.1 + 311.7) * 43758.5453
+    return value - Math.floor(value)
+  }
+  for (let i = 0; i < 22; i++) {
+    const x = 28 + cloudSeed(i * 3 + 1) * 456
+    const y = 40 + cloudSeed(i * 3 + 2) * 112
+    const radiusX = 24 + cloudSeed(i * 3 + 3) * 44
+    const radiusY = 18 + cloudSeed(i * 3 + 4) * 28
+    const puff = ctx.createRadialGradient(x, y, 2, x, y, radiusX)
+    puff.addColorStop(0, 'rgba(255,255,255,0.52)')
+    puff.addColorStop(0.48, 'rgba(246,250,253,0.30)')
+    puff.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.scale(1, radiusY / radiusX)
+    ctx.translate(-x, -y)
+    ctx.fillStyle = puff
+    ctx.fillRect(x - radiusX, y - radiusX, radiusX * 2, radiusX * 2)
+    ctx.restore()
+  }
 
   atmosphereCloudTexture = new THREE.CanvasTexture(canvas)
   atmosphereCloudTexture.colorSpace = THREE.SRGBColorSpace
@@ -4525,10 +4583,14 @@ function AtmosphereClouds() {
 
   const clouds = useMemo(
     () => [
-      { position: [-105, 44, -175] as [number, number, number], scale: [38, 10, 1] as [number, number, number], opacity: 0.15 },
-      { position: [82, 50, -215] as [number, number, number], scale: [44, 11, 1] as [number, number, number], opacity: 0.13 },
-      { position: [-22, 57, -305] as [number, number, number], scale: [54, 13, 1] as [number, number, number], opacity: 0.11 },
-      { position: [125, 40, -335] as [number, number, number], scale: [34, 9, 1] as [number, number, number], opacity: 0.10 },
+      { position: [-105, 44, -175] as [number, number, number], scale: [46, 15, 1] as [number, number, number], opacity: 0.22 },
+      { position: [-58, 48, -188] as [number, number, number], scale: [34, 11, 1] as [number, number, number], opacity: 0.17 },
+      { position: [82, 50, -215] as [number, number, number], scale: [52, 16, 1] as [number, number, number], opacity: 0.20 },
+      { position: [126, 47, -232] as [number, number, number], scale: [35, 12, 1] as [number, number, number], opacity: 0.15 },
+      { position: [-22, 57, -305] as [number, number, number], scale: [62, 18, 1] as [number, number, number], opacity: 0.17 },
+      { position: [35, 61, -320] as [number, number, number], scale: [42, 13, 1] as [number, number, number], opacity: 0.13 },
+      { position: [125, 40, -335] as [number, number, number], scale: [40, 12, 1] as [number, number, number], opacity: 0.14 },
+      { position: [-132, 52, -360] as [number, number, number], scale: [48, 14, 1] as [number, number, number], opacity: 0.12 },
     ],
     []
   )
