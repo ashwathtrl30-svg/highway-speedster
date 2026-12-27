@@ -4268,12 +4268,80 @@ function RoadsideVisualInstances({ segmentOffsets }: { segmentOffsets: number[] 
     propMesh.frustumCulled = false
     propMesh.instanceMatrix.needsUpdate = true
 
+    // Far forest LOD: two crossed alpha-tested planes per tree. This keeps
+    // 23,000 desktop trees to two draw calls, while mobile receives a smaller
+    // density budget to protect fill-rate and memory.
+    const forestTreeCount = MOBILE_RENDER_PROFILE ? 4500 : 23000
+    const forestCanvas = document.createElement('canvas')
+    forestCanvas.width = 96
+    forestCanvas.height = 160
+    const forestCtx = forestCanvas.getContext('2d')
+    if (!forestCtx) throw new Error('Unable to create far forest texture')
+    forestCtx.clearRect(0, 0, 96, 160)
+    forestCtx.fillStyle = '#493725'
+    forestCtx.fillRect(44, 104, 8, 56)
+    const drawCanopy = (cx: number, cy: number, rx: number, ry: number, color: string) => {
+      forestCtx.fillStyle = color
+      forestCtx.beginPath()
+      forestCtx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2)
+      forestCtx.fill()
+    }
+    drawCanopy(48, 58, 37, 47, '#1e5132')
+    drawCanopy(29, 77, 23, 31, '#28623a')
+    drawCanopy(66, 78, 22, 30, '#245a35')
+    drawCanopy(48, 30, 21, 25, '#347345')
+    drawCanopy(37, 51, 12, 17, '#43804b')
+    const forestTexture = new THREE.CanvasTexture(forestCanvas)
+    forestTexture.colorSpace = THREE.SRGBColorSpace
+    forestTexture.minFilter = THREE.LinearMipmapLinearFilter
+    forestTexture.magFilter = THREE.LinearFilter
+    forestTexture.generateMipmaps = true
+    const forestMaterial = new THREE.MeshStandardMaterial({
+      map: forestTexture,
+      alphaTest: 0.28,
+      transparent: true,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+      roughness: 0.94,
+      metalness: 0,
+    })
+    const forestGeo = new THREE.PlaneGeometry(3.6, 8.2)
+    const forestA = new THREE.InstancedMesh(forestGeo, forestMaterial, forestTreeCount)
+    const forestB = new THREE.InstancedMesh(forestGeo, forestMaterial, forestTreeCount)
+    forestA.castShadow = false
+    forestB.castShadow = false
+    forestA.receiveShadow = false
+    forestB.receiveShadow = false
+    forestA.instanceMatrix.setUsage(THREE.StaticDrawUsage)
+    forestB.instanceMatrix.setUsage(THREE.StaticDrawUsage)
+    for (let i = 0; i < forestTreeCount; i++) {
+      const side = i % 2 === 0 ? -1 : 1
+      const x = side * (ROAD_WIDTH / 2 + 10 + seed(i * 31 + 1) * 92)
+      const z = -36 - seed(i * 31 + 2) * 390
+      const scale = 0.58 + seed(i * 31 + 3) * 1.18
+      const rotation = (seed(i * 31 + 4) - 0.5) * 0.32
+      dummy.position.set(x, 4.1 * scale, z)
+      dummy.scale.setScalar(scale)
+      dummy.rotation.set(0, rotation, 0)
+      dummy.updateMatrix()
+      forestA.setMatrixAt(i, dummy.matrix)
+      dummy.rotation.set(0, rotation + Math.PI / 2, 0)
+      dummy.updateMatrix()
+      forestB.setMatrixAt(i, dummy.matrix)
+    }
+    forestA.instanceMatrix.needsUpdate = true
+    forestB.instanceMatrix.needsUpdate = true
+    forestA.computeBoundingSphere()
+    forestB.computeBoundingSphere()
+
     root.add(
       trunkMesh,
       ...canopyMeshes,
       ...boardMeshes,
       boardPosts,
-      propMesh
+      propMesh,
+      forestA,
+      forestB
     )
 
     return () => {
@@ -4282,9 +4350,14 @@ function RoadsideVisualInstances({ segmentOffsets }: { segmentOffsets: number[] 
         ...canopyMeshes,
         ...boardMeshes,
         boardPosts,
-        propMesh
+        propMesh,
+        forestA,
+        forestB
       )
 
+      forestGeo.dispose()
+      forestMaterial.dispose()
+      forestTexture.dispose()
       trunkGeo.dispose()
       trunkMat.dispose()
       canopyGeos.forEach((geo) => geo.dispose())
