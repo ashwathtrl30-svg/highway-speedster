@@ -14,6 +14,13 @@ function safeUseFrame(callback: (...args: any[]) => void, renderPriority?: numbe
 
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
+import { SSAOPass } from 'three/examples/jsm/postprocessing/SSAOPass.js'
+import { SSRPass } from 'three/examples/jsm/postprocessing/SSRPass.js'
 import { getState, actions, useGameStore, type Bike, type Car } from './store'
 import { sweptSegmentOverlapsRange } from './collision'
 
@@ -4886,6 +4893,119 @@ function SpeedLines() {
 }
 
 
+// [GFX] Screen-space post-processing. Expensive reflection/AO passes are
+// desktop-only; mobile keeps subtle bloom and speed-aware blur.
+function GraphicsPostProcessing() {
+  const { gl, scene, camera, size } = useThree()
+  const advanced = !MOBILE_RENDER_PROFILE
+  const composerRef = useRef<EffectComposer | null>(null)
+  const motionPassRef = useRef<ShaderPass | null>(null)
+
+  const pipeline = useMemo(() => {
+    const composer = new EffectComposer(gl)
+    const renderPass = new RenderPass(scene, camera)
+    composer.addPass(renderPass)
+
+    if (advanced) {
+      const reflections = new SSRPass({
+        renderer: gl,
+        scene,
+        camera,
+        width: Math.max(1, size.width),
+        height: Math.max(1, size.height),
+        selects: null,
+        bouncing: false,
+        output: SSRPass.OUTPUT.Default,
+        thickness: 0.018,
+        ior: 1.35,
+        maxDistance: 85,
+        maxSteps: 12,
+        resolutionScale: 0.5,
+      })
+      composer.addPass(reflections)
+
+      const ambientOcclusion = new SSAOPass(scene, camera, Math.max(1, size.width), Math.max(1, size.height))
+      ambientOcclusion.kernelRadius = 8
+      ambientOcclusion.minDistance = 0.004
+      ambientOcclusion.maxDistance = 0.12
+      composer.addPass(ambientOcclusion)
+    }
+
+    const bloom = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, size.width), Math.max(1, size.height)),
+      MOBILE_RENDER_PROFILE ? 0.22 : 0.42,
+      0.32,
+      0.88
+    )
+    composer.addPass(bloom)
+
+    const motionBlur = new ShaderPass({
+      uniforms: {
+        tDiffuse: { value: null },
+        uStrength: { value: 0 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D tDiffuse;
+        uniform float uStrength;
+        varying vec2 vUv;
+        void main() {
+          vec2 blurOffset = vec2(0.0, uStrength);
+          vec4 center = texture2D(tDiffuse, vUv) * 0.52;
+          vec4 ahead = texture2D(tDiffuse, vUv + blurOffset) * 0.24;
+          vec4 behind = texture2D(tDiffuse, vUv - blurOffset) * 0.24;
+          gl_FragColor = center + ahead + behind;
+        }
+      `,
+    })
+    composer.addPass(motionBlur)
+    composer.addPass(new OutputPass())
+
+    composer.setPixelRatio(Math.min(gl.getPixelRatio(), MOBILE_RENDER_PROFILE ? 1 : 1.5))
+    composer.setSize(size.width, size.height)
+    return { composer, motionBlur }
+  }, [gl, scene, camera, advanced])
+
+  useEffect(() => {
+    composerRef.current = pipeline.composer
+    motionPassRef.current = pipeline.motionBlur
+    return () => {
+      composerRef.current = null
+      motionPassRef.current = null
+      pipeline.composer.dispose()
+    }
+  }, [pipeline])
+
+  useEffect(() => {
+    pipeline.composer.setSize(size.width, size.height)
+  }, [pipeline, size.width, size.height])
+
+  useFrame((_, delta) => {
+    const state = getState()
+    const maxSpeed = state.vehicleMode === 'car'
+      ? state.selectedCar.maxSpeed
+      : state.selectedBike.maxSpeed
+    const normalized = THREE.MathUtils.clamp(
+      (state.speed - 25) / Math.max(1, maxSpeed - 25),
+      0,
+      1
+    )
+    if (motionPassRef.current) {
+      motionPassRef.current.uniforms.uStrength.value =
+        state.gameState === 'playing' ? normalized * (MOBILE_RENDER_PROFILE ? 0.0012 : 0.0022) : 0
+    }
+    composerRef.current?.render(delta)
+  }, 1)
+
+  return null
+}
+
 // ============== MAIN SCENE ==============
 export function GameScene() {
   const selectedBike = useGameStore((s) => s.selectedBike)
@@ -4918,6 +5038,7 @@ export function GameScene() {
       <CollisionFeedback />
       <CollisionScreenEffect />
       <GameCamera />
+      <GraphicsPostProcessing />
     </Canvas>
   )
 }
